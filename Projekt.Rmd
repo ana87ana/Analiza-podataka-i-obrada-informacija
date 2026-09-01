@@ -1,0 +1,639 @@
+---
+title: "Analiza podataka i obrada informacija - Projekt"
+output: html_document
+author: "Ana Rogalo"
+date: "2026-06-02"
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+# Analiza podata sa stranice *Book Repository*
+
+Book Depository je bila stranica za online kupnju knjiga koja je nudila razne naslove i imala opciju međunarodne dostave preko cijelog svijeta. 
+Sa stranice su prikupljeni podatci u kaggle skup podataka _Book Depository Dataset_ koji sadrži informacije o knjigama. 
+Podatci sadrže osnovne informacije o knjigama koje se više fokusiraju na fizičke i analitičke podatke, a ne i sadržajne podatke. Podatci se sastoje od informacija poput dimenzija knjige, naslova, autora, itd. 
+Podatci za ovaj projekt se nalaze na linku: https://www.kaggle.com/datasets/sp1thas/book-depository-dataset?select=dataset.csv
+Svrha ovog projekta je protumačiti te podatke te donijeti zaključke iz njih.
+
+
+## Paketi korišteni u ovom projektu
+
+
+```{r}
+library(dlookr)
+library(dplyr)
+library(janitor)
+library(jsonlite)
+library(psych)
+library(rstatix)
+library(ggplot2)
+library(lmtest)
+```
+
+
+
+# Faza 1: Odabir i dohvat podataka
+
+Na stranici se nalazi više CSV datotkea. Postoji glavna CSV datoteka koja sadrži sve informacije o knjigama i nekoliko manjih datoteka koje se povezuju sa glavnom. Za ovaj projekt su učitane 3 datoteke, glavna _dataset.csv_ datoteka i dvije koje sadrže informacije o žanrovima i o autorima: _categories.csv_ i _authors.csv_ 
+
+```{r}
+podatci <- read.csv("dataset.csv")
+kategorije <- read.csv("categories.csv")
+autori <- read.csv("authors.csv")
+```
+
+
+# Faza 2: ETL proces
+
+
+
+### 2.1 Čišćenje podataka
+
+Ovaj dataset ima mnogo raznih stupaca, no u svrhu ovog projekta i testiranja hipoteza, neki stupci nisu potrebni. Prvi korak je izbrisati te varijable i dobiti skup podataka sa najrelevantnijim informacijama.
+
+```{r}
+summary(podatci) 
+podatci <- subset(podatci, select = -c(description, illustrations.note, image.checksum, image.path, image.url, url, imprint, edition.statement))
+summary(podatci)
+```
+
+
+Skup podataka se sastoji od 28 stupaca, a nakon prvobitnog čišćenja se sastoji od 20 stupaca. Pomoću funkcije diagnose is dlookr paketa možemo vidjeti koji stupci imaju preveliki postotak nedostajućih podataka. Publication.place i index.date su 100% prazni stupci pa se oni mogu odmah obrisati. Osim ta dva stupca, ni jedan drugi stupac nema više od 50% podataka NA vrijednosti. Pošto je skup podataka vrlo velik, možemo obrisati NA vrijednosti iz skupa podataka i imati dovoljno podataka za nastaviti analizu. 
+
+
+```{r}
+summary(is.na(podatci)) 
+diagnose(podatci)
+podatci <- subset(podatci, select = -c(publication.place, index.date))
+na_index <- which(is.na(podatci$bestsellers.rank))
+podatci <- podatci[-na_index, ]
+
+na_index <- which(is.na(podatci$dimension.x))
+podatci <- podatci[-na_index, ]
+
+na_index <- which(is.na(podatci$dimension.y))
+podatci <- podatci[-na_index, ]
+
+#na_index za dimension.z je prazan nakon brisanja prijašnjih NA vrijednosti
+na_index <- which(is.na(podatci$dimension.z))
+
+na_index <- which(is.na(podatci$format))
+podatci <- podatci[-na_index, ]
+
+na_index <- which(is.na(podatci$rating.avg))
+podatci <- podatci[-na_index, ]
+
+#na_index je za rating.count je prazan nakon brisanja prijašnjih NA vrijednosti
+na_index <- which(is.na(podatci$rating.count))
+
+na_index <- which(is.na(podatci$weight))
+podatci <- podatci[-na_index, ]
+
+diagnose(podatci)
+```
+
+
+Na kraju ovog čišćenja se skup podataka sastoji od 18 stupaca i 521 278 redaka tj. zapisa.
+
+***
+
+Sljedeći korak je provjeriti jedinstvene vrijednosti svakog preostalog stupca kako bi ispravili netočno upisane vrijednosti. Provjeravajući jedinstvene vrijednost, pokazalo se da neki stupaci nemaju NA vrijednosti, no imaju "prazne" vrijednosti, kao npr. edition stupac koji je imao 0% NA vrijednosti, no otprilike 86% podataka je vrijednost " ". Zbog toga će se proći kroz sve podatke i isto tako izbrisati netočne vrijednosti ako ih ima manje od 60%, no ako ih ima više od 60% i stupac nije absolutno neophodan za testiranje hipoteza, stupac će se obrisati.
+
+
+```{r, results='hide'}
+unique(podatci$authors)
+count(podatci, authors)
+
+unique(podatci$bestsellers.rank)
+count(podatci, bestsellers.rank)
+
+unique(podatci$categories)
+count(podatci, categories)
+
+unique(podatci$dimension.x)
+count(podatci, dimension.x)
+
+unique(podatci$dimension.y)
+count(podatci, dimension.y)
+
+unique(podatci$dimension.z)
+count(podatci, dimension.z)
+
+#oprilike 86% stupca je "" tj. prazna vrijednosti
+unique(podatci$edition)
+count(podatci, edition)
+
+#oprilike 90% stupca je "" tj. prazna vrijednosti
+unique(podatci$for.ages)
+count(podatci, for.ages)
+
+unique(podatci$format)
+count(podatci, format)
+
+unique(podatci$isbn10)
+count(podatci, isbn10)
+
+unique(podatci$isbn13)
+count(podatci, isbn13)
+
+#otprilike 0.5% stupca je "" tj. prazna vrijednost
+unique(podatci$lang)
+count(podatci, lang)
+
+#vrlo mali postotak praznih vrijednosti
+unique(podatci$publication.date)
+count(podatci, publication.date)
+
+unique(podatci$rating.avg)
+count(podatci, rating.avg)
+
+unique(podatci$rating.count)
+count(podatci, rating.count)
+
+unique(podatci$title)
+count(podatci, title)
+
+unique(podatci$weight)
+count(podatci, weight)
+
+#brisanje stupaca sa velikim postotkom nedostajućih vrijednosti
+podatci <- subset(podatci, select = -c(edition, for.ages))
+
+#brisanje nepostojećih podataka iz stupaca sa malim postotkom praznih vrijednosti
+na_index <- which(podatci$lang=="")
+podatci <- podatci[-na_index, ]
+na_index <- which(podatci$publication.date=="")
+podatci <- podatci[-na_index, ]
+
+```
+
+Na kraju će se sva imena stupaca očistiti da svi imaju uredna imena kako kasnije ne bi imali problema. 
+
+```{r}
+podatci <- janitor::clean_names(podatci)
+podatci$width <- podatci$dimension_z
+podatci$length <- podatci$dimension_x
+podatci$height <- podatci$dimension_y
+podatci <- subset(podatci, select = -c(dimension_x, dimension_y, dimension_z))
+
+str(podatci)
+```
+Na kraju potpunog čišćenja ostao nam je skup podataka koji se sastoji od 16 varijabli i 518 489 zapisa.
+
+
+### 2.2 Transformacija podataka
+
+U ovom koraku će se sve varijable pretvoriti u točne vrste podataka i one koje se trebaju faktorizirati će biti faktorizirane.
+
+```{r}
+podatci$authors <- lapply(podatci$authors, function(x) {
+  clean <- gsub("[[:punct:]c]", "", x)
+  parts <- unlist(strsplit(clean, "[^0-9]+"))
+  as.numeric(parts[nzchar(parts)])
+})
+
+podatci$categories <- lapply(podatci$categories, function(x) {
+  clean <- gsub("[[:punct:]c]", "", x)
+  parts <- unlist(strsplit(clean, "[^0-9]+"))
+  as.numeric(parts[nzchar(parts)])
+})
+podatci$format <- factor(podatci$format)
+
+podatci$isbn13 <- as.character(podatci$isbn13)
+
+podatci$lang <- as.factor(podatci$lang)
+
+podatci$publication_date <- as.Date(podatci$publication_date) 
+
+```
+
+
+Na samoj stranici gdje se nalazio skup podataka piše da je dimenzija z u mm, a dimenzije x i y u cm, no tijekom provjere podataka se ustanovilo da je to netočno i da su sve dimenzije u mm. Zbog lakšeg čitanja i predodžbe veličine, dimenzije su pretvorene u mjeru cm. Kako bi mogli bolje predočiti samu veličinu knjige, dodana je dodatna varijabla *volume_of_book* koja množi visinu, dužinu i širinu kako bi dobili volumen knjige. Na kraju dobivamo skup 
+podataka sa 17 varijabla.
+
+
+```{r}
+podatci$length <- podatci$length/10
+podatci$height <- podatci$height/10
+podatci$width <- podatci$width/10
+
+podatci$volume_of_book <- podatci$length * podatci$height * podatci$width
+head(podatci)
+```
+
+
+### 2.3 Strukturiranje podataka
+
+
+Pošto je set podataka vrlo velik, iz njega se ne mogu vrlo dobro vidjeti razni obrasci i jako ih je teško čitati. Zato ćemo nasumično uzeti postotak podataka kao uzorak kako bi bolje mogli analizirati podatke.
+
+
+```{r}
+set.seed(123)
+uzorak_podataka_10000 <- podatci[sample(1:nrow(podatci), 10000), ]
+dim(uzorak_podataka_10000)
+```
+
+
+# Faza 3: Eksploracijska analiza podataka
+
+### 3.1 Deskriptivna statistika
+
+
+Sa funkcijom describe() is psych paketa možemo vidjeti aritmtičku sredinu, standardnu devijaciju, medijan, najmanju vrijednost, najveću vrijednost, mjeru asimetrije(skew) i mjera zaobljenosti(kurtoza).
+
+
+```{r}
+numeric_only <- uzorak_podataka_10000[sapply(uzorak_podataka_10000, is.numeric)]
+describe(numeric_only)[ c(3:9), c(2:5, 8, 9, 11, 12)]
+```
+
+Ovaj skup podataka ima 7 numeričkih varijabla za razmatrati. id i bestsellers_rank varijable nećemo tumačiti, jer iako su numeričke, nisu podložne ovoj vrsti tumačenja. Možemo vidjeti da svaka varijabla ima 10000 redaka, točno onoliko koliko smo izdvojili u uzorak. 
+
+Prva varijabla u ovoj skupini je rating_avg, tj. prosječna ocjena. Vidimo da knjige u prosjeku imaju ocjenu 4 te je 4 isto tako ocjena koja dijeli skup na dva jednaka dijela, a rating_avg ima raspon od 1 do 5. Ocjene standardno odstupaju od prosjeka za 0.51. Varijabla ima mjeru asimetrije od -0.97, što znači da je distribucija negativno asimetrična sa izduženim lijevim krakom. Kurtoza je 4.28 što znači da je distribucija vrhom izduženija od normalne i da ima izdužene krakove.
+
+Druga varijabla u ovoj skupini je rating_count, tj. količina ocjena. Vidimo da knjige u prosjeku ima 13698,46 zabilježenih ocjena, a rating_count ima raspon od 1 do 3289979. Količina ocjena koja dijeli skup na dva jednaka dijela je 46. Količina standardno odstupa od prosjeka za 128573.61, iz čega možemo zaključiti da je vrlo velika razlika među zapažanjima. Varijabla ima mjeru asimetrije od 17,65, što znači da je distribucija vrlo pozitivno asimetrična sa izduženim desnim krakom. Kurtoza je 358.57 što znači da je distribucija vrhom ekstremno izduženija od normalne i da ima vrlo izdužene krakove.
+
+Treća varijabla u ovoj skupini je weight, tj. težina. Ova varijabla se mjeri u gramima. Vidimo da su knjige u prosjeku teške 464.12 grama, a weight ima raspon od 15g do 22815.70g. Težina koja dijeli skup na dva jednaka dijela je 343g. Težina standardno odstupa od prosjeka za 541.76g. Varijabla ima mjeru asimetrije od 12.01, što znači da je distribucija pozitivno asimetrična sa izduženim desnim krakom. Kurtoza je 340.96 što znači da je distribucija vrhom izduženija od normalne i da ima izdužene krakove.
+
+Četvrta varijabla u ovoj skupini je width, tj. širina. Ova varijabla se mjeri u centimetrima. Vidimo da su knjige u prosjeku široke 1.98cm, a width ima raspon od 0.08cm do 36.80cm. Širina koja dijeli skup na dva jednaka dijela je 1.8cm. Težina standardno odstupa od prosjeka za 1.42cm. Varijabla ima mjeru asimetrije od 6.16, što znači da je distribucija pozitivno asimetrična sa izduženim desnim krakom. Kurtoza je 84.06 što znači da je distribucija vrhom izduženija od normalne i da ima izdužene krakove.
+
+Peta varijabla u ovoj skupini je length tj. dužina. Ova varijabla se mjeri u centimetrima. Vidimo da su knjige u prosjeku dugačke 15.65cm, a length ima raspon od 0.1cm do 36.80cm. Dužina koja dijeli skup na dva jednaka dijela je 15.2cm. Dužina standardno odstupa od prosjeka za 3.48cm. Varijabla ima mjeru asimetrije od 0.56, što znači da je distribucija vrlo lagano pozitivno asimetrična sa izduženim desnim krakom. Kurtoza je 2.86 što znači da je distribucija  vrhom spljoštenija od normalne.
+
+Šesta varijabla u ovoj skupini je height tj. visina. Ova varijabla se mjeri u centimetrima. Vidimo da su knjige u prosjeku visoke 22.08cm, a height ima raspon od 0.1cm do 195.20cm. Visina koja dijeli skup na dva jednaka dijela je 22.5cm. Visina standardno odstupa od prosjeka za 4.24cm. Varijabla ima mjeru asimetrije od 7.78, što znači da je distribucija pozitivno asimetrična sa izduženim desnim krakom. Kurtoza je 309.49 što znači da je distribucija  vrhom izduženija od normalne i ima dugačke krakove.
+
+Sedma varijabla u ovoj skupini je volume_of_book tj. volumen knjige. Ova varijabla se mjeri u centimetrima kubnim. Vidimo da su knjige u prosjeku veličine  709.06 cm^3^, a volume_of_book ima raspon od 0.0 cm^3^ do 64521.44cm^3^. Volumen knjige koji dijeli skup na dva jednaka dijela je 575.9cm^3^. Veličina knjige standardno odstupa od prosjeka za 986.12 cm^3^. Varijabla ima mjeru asimetrije od 35.66, što znači da je distribucija vrlo pozitivno asimetrična sa izduženim desnim krakom. Kurtoza je 2016.27 što znači da je distribucija  vrhom puno izduženija od normalne i ima dugačke krakove.
+
+
+```{r}
+zastupljenost_žanra <- table(unlist(uzorak_podataka_10000$categories))
+df <- as.data.frame(zastupljenost_žanra)
+colnames(df) <- c("category_id", "count")
+
+df$category_id <- as.numeric(as.character(df$category_id))
+
+df_named_ž <- df %>%
+  left_join(kategorije, by = "category_id")
+
+df_named_ž %>%
+  arrange(desc(count)) %>%
+  select(category_name, count) %>%
+  head(10)
+
+zastupljenost_autora <- table(unlist(uzorak_podataka_10000$authors))
+df <- as.data.frame(zastupljenost_autora)
+colnames(df) <- c("author_id", "count")
+
+df$author_id <- as.numeric(as.character(df$author_id))
+
+df_named_a <- df %>%
+  left_join(autori, by = "author_id")
+
+df_named_a %>%
+  arrange(desc(count)) %>%
+  select(author_name, count) %>%
+  head(10)
+
+
+length(uzorak_podataka_10000$lang[uzorak_podataka_10000$lang == "en"])
+
+```
+
+Što se tiče kvalitativnih varijabla, možemo vidjeti koji žanrovi i autori su najzastupljeniji u uzorku. Možemo vidjeti da su najzastupljeniji žanrovi: "Conteporary Fiction", "Children's Fiction", "Thriller Books" itd. A najzastupljenihi autori su "DK", "William Shakespeare, "James Patterson", itd. Pošto je jezik engleski u 9792 od 10000 instanca, ta varijabla nam nema puno vrijednosti u daljnjoj analizi.
+
+
+### 3.2 Vizualizacija
+
+
+Nakon deskriptivne statistike numeričkih podataka, pomoću histograma ćemo vizualizirati te podatke.
+
+
+```{r}
+par(mfrow=c(2,2))
+hist(uzorak_podataka_10000$rating_avg)
+hist(uzorak_podataka_10000$length)
+
+hist(uzorak_podataka_10000$rating_count)
+hist(log1p(uzorak_podataka_10000$rating_count), 
+     main = "Histogram log-transformiranih vrijednosti",
+     xlab = "log(1 + rating_count)",
+     col = "lightblue",
+     breaks = 40)
+
+hist(uzorak_podataka_10000$weight)
+hist(log1p(uzorak_podataka_10000$weight), 
+     main = "Histogram log-transformiranih vrijednosti",
+     xlab = "log(1 + weight)",
+     col = "lightblue",
+     breaks = 40)
+
+hist(uzorak_podataka_10000$height)
+hist(log1p(uzorak_podataka_10000$height), 
+     main = "Histogram log-transformiranih vrijednosti",
+     xlab = "log(1 + height)",
+     col = "lightblue",
+     breaks = 40)
+
+hist(uzorak_podataka_10000$width)
+hist(log1p(uzorak_podataka_10000$width), 
+     main = "Histogram log-transformiranih vrijednosti",
+     xlab = "log(1 + width)",
+     col = "lightblue",
+     breaks = 40)
+
+hist(uzorak_podataka_10000$volume_of_book)
+hist(log1p(uzorak_podataka_10000$volume_of_book), 
+     main = "Histogram log-transformiranih vrijednosti",
+     xlab = "log(1 + volume_of_book)",
+     col = "lightblue",
+     breaks = 40)
+
+```
+
+
+Po histogramima možemo vidjeti da varijabla rating_avg ima relativno normalno raspoređene podatke. Varijabla length ima manje normalno raspoređene podatke, no još uvijek se vidi rast i pad krivulje. Ostale varijable su jako asimetrično raspoređene, što potvrđuje podatke koje smo tumačili tijelom deskriptivne statistike.
+
+Kako bi mogli bolje vidjeti raspored koristiti ćemo histograme log-transformiranih vrijednosti u ostalim podatcima.
+
+Kod varijable rating_count možemo vidjeti da imamo najviše zapažanja oko manjih vrijednosti, što ima smisla sa činjenicom da je medijan 46. Što više količina ocjena raste, to nam vrijednost grafa opada.
+
+Varijabla weight poprima oblik normalne distribucije kad se da manja težina ekstremnim vijednostima. U novom grafu su podatci centrirani na broju 6, što znači da su podatci zapravo centririani oko 800-1000g.
+
+Varijabla height se nije poboljšala previše, već se vrh pomaknuo prema sredini grafa. Podatci su centrirani oko broja 3, što znači da najviše zapažanja su oko broja 20.
+
+Varijabla width je isto tako poprimila krivulju normalne distribucije čiji je najviši stupac na broju 1, što znači da zapravo ima najviše zapažanja oko 3.5cm.
+
+Varijabla volume_of_book se nije previše poboljšala, ali još uvijek možemo bolje protumačiti podatke. Krivulja ima svoj vrhunac kod broja 7, znači da je veliki postotak vrijednosti zapravo oko 1100 cm^3^.
+
+
+```{r}
+par(mfrow=c(1,2))
+boxplot(uzorak_podataka_10000$rating_avg)
+boxplot(uzorak_podataka_10000$rating_count)
+boxplot(uzorak_podataka_10000$weight)
+boxplot(uzorak_podataka_10000$height)
+boxplot(uzorak_podataka_10000$width)
+boxplot(uzorak_podataka_10000$length)
+boxplot(uzorak_podataka_10000$volume_of_book)
+```
+
+
+Po box plotovima još dodatno potvrđujemo da sve varijable osim rating_avg imaju ekstremne vrijednosti koje izdužiju krakove. Varijabla rating_avg ima 50% podataka oko 4, od otprilike 3.75, gdje bi bio prvi kvartil, do 4.25, gdje bi bio drugi kvartil i izduženi rep prema nižim vrijednostima.
+
+
+```{r}
+
+#Graf za format
+uzorak_podataka_10000$format <- as.numeric(as.character(uzorak_podataka_10000$format))
+
+ggplot(uzorak_podataka_10000, aes(x = format, group = 1)) +
+  geom_line(stat = "count") +
+  geom_point(stat = "count") + 
+  labs(
+    title = "Količina knjiga određenog formata"
+  )
+
+#Graf top 25 autora sa najviše napisanih knjiga
+
+autori_25 <- df_named_a %>%
+  arrange(desc(count)) %>%
+  select(author_name, count) %>%
+  head(25)
+
+ggplot(autori_25, aes(x=author_name, y=count)) + geom_col(fill = "pink") +  theme(axis.text.x=element_text(angle = -90, hjust = 0)) +
+  labs(title = "Top 25 autora")
+
+
+
+```
+
+Osim numeričkih podataka, možemo prikazati dva grafa koja bolje opisuju kvalitativne podatke unutar skupa podataka. Prvi graf prikazuje koliko knjiga je određenog formata. Možemo vidjeti da varijabla format, isto kao i većina numeričkih podataka, ima vrlo asimetričnu distribuciju. Drugi graf je vrlo šareni graf koji nam pokazuje raspoređenost žanrova među podatcima. Ova varijabla ima mnogo elemenata, no izlgeda da su dosta normalno distribuirani.
+
+### 3.3 Provjera pretpostavki
+
+
+Za postaviti kvalitetnu hipotezu, potrebno je provjeriti je li distribucija podataka normalna ili ne. To možemo napraviti koristeći Shapiro test. Pošto Rstudio funkcija za izvođene Shapiro testa prihvaća do 5000 redaka, uzorak podataka je smanjen na 3000 opažanja iz uzorka podataka od 10000 redaka nad kojim smo radili eksploracijsku analizu podataka.
+
+
+```{r}
+set.seed(123)
+uzorak_podataka_shapiro_test <- uzorak_podataka_10000[sample(1:nrow(uzorak_podataka_10000), 3000), ]
+
+shapiro_test(uzorak_podataka_shapiro_test$rating_avg)
+model <- lm(uzorak_podataka_shapiro_test$rating_avg~uzorak_podataka_shapiro_test$rating_count, data=uzorak_podataka_shapiro_test)
+par(mfrow=c(2,2))
+plot(model)
+shapiro.test(model$residuals)
+bptest(model)
+```
+
+Već smo sa deskriptivnom statistikom i vizualizacijom vidjeli da se podatci ne ponašaju kao normalno distribuirani podatci, osim varijable rating_avg koja je imala neke značajke. Sa Shapiro-Wilks testom će se to provjeriti dodatno. Shapiro Wilks za rating_avg ima p vrijednost < 2.2e-16, što znači da varijabla nije normalno distribuirana. 
+Model uspoređuje varijable rating_avg i rating_count koji se na prvu čine vrlo povezani. Residuali su uglavnom raspršeni oko vrijednosti 3.98 na x osi, nema puno raspršenosti pa ne možemo točno odrediti ako postoji homoskedastičnost. Q-Q grafikon prikazuje da podatci ne prate diagonalnu crtu, što nam ukazuje na činjenicu da nema normalne distribucije. Zbog toga radimo BP test koji nam govori da podatci nisu heteroskedastični, što znači da možemo nastaviti s analizom. 
+
+
+```{r}
+shapiro_test(uzorak_podataka_shapiro_test$length)
+model <- lm(uzorak_podataka_shapiro_test$weight~uzorak_podataka_shapiro_test$volume_of_book, data=uzorak_podataka_shapiro_test)
+par(mfrow=c(2,2))
+plot(model)
+shapiro.test(model$residuals)
+bptest(model)
+```
+
+Druga varijabla koja je na prvi pogled imala bolju distribuciju je length. Po ovim grafovima možemo vidjeti da raspršenost podataka je još gora nego kod rating_avg i u Q-Q plotu podatci ne prate diagonalnu liniju. Shapiro Wilk i  BP test za ovaj set podataka imaju p vrijednost manju od 0.05, što znači da distribucija nije normalna i da su ti podatci heteroskedastični. 
+
+# Faza 4: Istraživačka pitanja i hipoteze
+
+Nakon detaljnog proučavanja podataka, iz njih se mogu donijeti neki zaključci i određene pretpostavke. Prve tri faze su bile uređivanje i opisivanje podataka, no u ovoj fazi se postavljaju konkretna pitanja i izvlače se informacije za odgovoriti na njih.
+
+
+### 4.1 Hipoteza 1 - Povezanost
+
+Prva hipoteza će se fokusirati na povezanost dvije varijable. U ovom skupu podataka imamo nekoliko varijabla koje bi se mogle odnositi jedna na drugu, no najočitija usporedba je veličina i težina knjige. U samom skupu podataka ne postoji varijabla za pratiti broj stranica, zato imamo varijablu volumen knjige koja nam može predočiti veličinu knjige.
+
+Prva hipoteza glasi:
+
+
+$$H_0: \text{Ne postoji odnos između težine i veličine knjige}$$
+
+$$H_1: \text{Postoji odnos između težine i veličine knjige}$$
+
+
+
+### 4.2 Hipoteza 2 - Razlika
+
+Druga hipoteza će se fokusirati na razlike me. Najveća sadržajna podjela je po žanrovima unutar skupa pa su uzeta dva najzastupljenija žanra, izostavljajući dječju literaturu zbog drugačijeg odnosa čitatelja prema knjizi. Ta dva žanra su suvremena književnost i triler i mjeriti će se povezanost njihove prosječne ocjena. 
+
+Druga hipoteza glasi:
+
+
+$$H_0: \text{Ne postoji razlika u prosječnom ratingu između contemporary i thriller knjiga}$$
+
+$$H_1: \text{Postoji razlika u prosječnom ratingu između contemporary i thriller knjiga}$$
+
+
+### 4.3 Hipoteza 3 - Predviđanje
+
+Treća hipoteza će se fokusirati na predviđanje. Tipično se u poslovanju pokušava predvidjeti prodaja, no u ovom primjeru ćemo se fokusirati više na interakciju kupaca ili potencijalnih kupaca. Logika da što se više knjiga kupi da će to biti više ocjena za knjigu je očita, no s testiranjem ove hipoteze to možemo provjeriti.
+
+Treća hipoteza glasi:
+
+
+$$H_0: \text{Količina ocjena se ne može predvidjeti po bestseller rangu}$$
+
+$$H_1: \text{Količina ocjena se može predvidjeti po bestseller rangu}$$
+
+### 4.4 Hipoteza 4 - Povezanost
+
+Četvrta hipoteza će se, kao i prva, fokusirati na povezanost dvije varijable. Za ovaj primjer ćemo uzeti dvije varijable koje naizgled nisu povezane, ali bi mogle biti povezane, a to su varijable _weight_ i _bestseller_rank_.
+
+Četvrta hipoteza glasi:
+
+
+$$H_0: \text{Ne postoji odnos između težine i bestseller ranga}$$
+
+$$H_1: \text{Postoji odnos između težine i bestseller ranga}$$
+
+
+# Faza 5: Modeliranje i interpretacija
+
+### 5.1 Hipoteza 1
+
+Prva hipoteza koja će se ispitati je:
+
+
+$$H_0: \text{Ne postoji odnos između težine i veličine knjige}$$
+
+$$H_1: \text{Postoji odnos između težine i veličine knjige}$$
+
+
+Pošto smo ustanovili da podatci nisu normalno distribuirani, to znači da ćemo morati koristiti neparametrijske testove za potvrditi hipotezu. Pošto ispitujemo povezanost dvije varijable, moramo vidjeti ima li korelacije. Zbog tih obilježja računamo koeficijent korelacije sa Spearman metodom.
+
+
+```{r}
+cor(uzorak_podataka_10000$weight, uzorak_podataka_10000$volume_of_book, method = "spearman")
+
+cor.test(uzorak_podataka_10000$weight, uzorak_podataka_10000$volume_of_book, method = "spearman")
+
+```
+
+Koeficijent korelacije je 0.8446457 i p vrijednost za spearman je 7.768e-07 što nam govori da te varijable imaju jako snažnu pozitivnu vezu, tj. kako raste težina knjige, rasti će i volumen knjige. P vrijednost za ovaj test je manja od 2.2e-16 što znači da možemo odbaciti $H_0$ hipotezu i prihvatiti $H_1$ hipotezu.
+
+
+### 5.2 Hipoteza 2
+
+Druga hipoteza koja će se ispitati je:
+
+
+$$H_0: \text{Ne postoji razlika u prosječnom ratingu između contemporary i thriller knjiga}$$
+
+$$H_1: \text{Postoji razlika u prosječnom ratingu između contemporary i thriller knjiga}$$
+
+
+Podatci nisu normalno distribuirani, što znači da i u ovom slučaj koristimo neparametrijski test. Ova hipoteza uspoređuje dvije nepovezane grupe varijabli. Po tim kriterijima, za provjeru ove hipoteze će se koristiti Mann–Whitney U test (Wilcoxon Rank–Sum test).
+
+Za ovaj test prvo treba podijeliti knjige u dva skupa. Kako bi to napravili prvo moramo vidjeti koji su ID-evi od dva odabrana žanra. Nakon toga prvo dijelimo pa žanru, neovisno o ostalim žanrovima prisutnim, pa daljnje dijelimo da nema preklapanja unutar skupa, pošto jedna knjiga može imati više žanrova.
+
+
+```{r}
+
+df_named_ž$category_id[df_named_ž$category_name == "Thrillers"]
+df_named_ž$category_id[df_named_ž$category_name == "Contemporary Fiction"]
+
+glavni_skup_podataka <- uzorak_podataka_10000 %>%
+  mutate(
+    thriller_k = sapply(categories, function(x) 2620 %in% x),
+    contemporary_k  = sapply(categories, function(x) 334 %in% x)
+  )
+
+thriller <- glavni_skup_podataka %>%
+  filter(thriller_k == TRUE, contemporary_k == FALSE)
+
+contemporary <- glavni_skup_podataka %>%
+  filter(contemporary_k == TRUE, thriller_k == FALSE)
+
+wilcox.test(
+  thriller$rating_avg,
+  contemporary$rating_avg,
+  exact = FALSE
+)
+
+
+```
+
+P vrijednost testa je 0.02963 te pošto je vrijednost manja od 0.05, možemo odbaciti $H_0$ hipotezu, što znači da postoji razlika u prosječnom ratingu oba žanra, no pošto p vrijednost nije puno manja, možemo zaključiti da je ta razlika jako mala. Kako bi bili sigurni, možemo pogledat medijan za oba žanra.
+
+
+```{r}
+median(thriller$rating_avg)
+median(contemporary$rating_avg)
+```
+
+Medijan za kategoriju *Thrillers* je 3.99, a za *Contemporary* je 3.92. Vidimo da je razlika vrlo mala, ali postojeća i s time možemo prihvatiti $H_1$ hipotezu.
+
+
+### 5.3 Hipoteza 3
+
+Treća hipoteza koja će se ispitati je:
+
+
+$$H_0: \text{Količina ocjena se ne može predvidjeti po bestseller rangu}$$
+
+$$H_1: \text{Količina ocjena se može predvidjeti po bestseller rangu}$$
+
+
+Kao i sa prijašnjim hipotezama, podatci nemaju normalnu distribuciju, no ovdje se radi o predviđanu pa se ne može koristiti identična logika. Bestseller rang funkcionira na način gdje što je manji rang, to je bolja prodaja knjige. Zbog velikog utjecaja ekstremnih vrijednosti i želje za predviđanjem podataka, za ovu hipotezu će se primjeniti log funkcija i linearni regresijski model. 
+
+
+```{r}
+df <- uzorak_podataka_10000 %>%
+  filter(
+    !is.na(rating_count),
+    !is.na(bestsellers_rank),
+    rating_count >= 0,
+    bestsellers_rank > 0
+  ) %>%
+  mutate(
+    log_rating_count = log1p(rating_count),  
+    log_rank = log(bestsellers_rank)
+  )
+
+model_log <- lm(log_rating_count ~ log_rank, data = df)
+
+summary(model_log)
+
+```
+P vrijednost je <2e-16, tj. manja od 0.05 što znači da možemo odbaciti $H_0$ hipotezu. Koefcijent za log_rank je -0.8066, što nam govori da su vrijednosti obrnuto proporcionalne. To ima smisla pošto ovdje manji bestsellers_rank znači da se više prodaju knjige, kao na rang listi. F-statistic nam dodatno potvrđuje da možemo predvidjeti količinu ocjena s rangom bestsellera, no to nije jedini prediktor.
+
+
+### 5.4 Hipoteza 4
+
+Četvrta hipoteza koja će se ispitati je:
+
+
+$$H_0: \text{Ne postoji odnos između težine i bestseller ranga}$$
+
+$$H_1: \text{Postoji odnos između težine i bestseller ranga}$$
+
+
+Podatci u ove dvije varijable nisu normalno distribuirani, to znači da ćemo morati koristiti neparametrijske testove za potvrditi hipotezu, kao i u ostalim hipotezama. Pošto ispitujemo povezanost dvije varijable, moramo vidjeti ima li korelacije. Zbog tih obilježja računamo koeficijent korelacije sa Spearman metodom.
+
+```{r}
+cor(uzorak_podataka_10000$weight, uzorak_podataka_10000$bestsellers_rank, method = "spearman")
+
+cor.test(uzorak_podataka_10000$weight, uzorak_podataka_10000$bestsellers_rank, method = "spearman")
+```
+Koeficijent korelacije između težine knjige i bestseller ranga iznosi 0.0267, što znači da je povezanost praktički nepostojeća. Iako je p‑vrijednost statistički značajna, tj. manja od 0.05, to je posljedica velikog uzorka, a ne stvarnog. Stoga zaključujemo da težina knjige nije povezana s bestseller rangom na način koji bi imao praktičnu važnost.
+
+# Zaključak
+
+U stvarnom svijetu se često ovakva analiza podataka koristi u svrhe poput planiranja marketinške strategije ili poboljšanje već postojećeg proizvoda. Zadnji korak je uvijek prikupljanje korisnik informacija iz podataka kako bi napredovali sa svojim zadatkom. Ovaj skup podataka je sadržavao jako puno opažanje, no ti podatci nisu bili u dobrom stanju za isčitavanje informacija. Prvo je potrebno očistiti podatke, što uklučuje brisanja varijabla koje nisu bile nužne, brisanje nepostojećih vrijednosti, mijenjanje vrste podatka, itd.
+
+
+Čisti skup podataka treba vrlo temeljito proučiti kako bi započeli proces izlučivanja informacija. To su grafičke analize, deskritivne analize, određivanje distribucija i mnogi još testovi.
+
+
+Na kraju tih provjera podataka, definiramo pitanja i hipoteze koje ćemo testirati s raznim testovima.
+
+U ovom primjeru, sa ovim podatcima, mogli bi odrediti poslovnu strategiju kako bi imali vrlo uspješu ili izdavačku kuću ili stranicu za prodaju knjiga, kao što je bio i Book Depository.
